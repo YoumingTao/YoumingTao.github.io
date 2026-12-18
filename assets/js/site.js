@@ -202,7 +202,7 @@
   function layoutMainNav() {
     if (!nav || !visible || !overflow || !more) return;
     const focused = document.activeElement;
-    for (const link of pageLinks) visible.append(link);
+    for (const link of pageLinks) if (link.parentElement !== visible) visible.append(link);
     more.hidden = true;
     if (mobile.matches) {
       for (const link of pageLinks) overflow.append(link);
@@ -424,12 +424,11 @@
   window.addEventListener('resize', requestLayout);
   mobile.addEventListener('change', () => { closeMenu(); requestLayout(); });
   shortViewport.addEventListener('change', requestLayout);
-  if (window.ResizeObserver) {
-    const observer = new ResizeObserver(requestLayout);
-    if (header) observer.observe(header);
-    if (nav) observer.observe(nav);
-    if (profile) observer.observe(profile);
-  }
+  // Layout itself changes the observed geometry. Only external changes
+  // (viewport resize, loaded fonts/images, navigation) should schedule it.
+  profile?.querySelectorAll('img').forEach(img => {
+    if (!img.complete) img.addEventListener('load', requestLayout, {once: true});
+  });
 
   // Preserve bookmarks made before the original single page was separated.
   const initialURL = new URL(location.href);

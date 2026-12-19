@@ -7,16 +7,11 @@
   // Ordinary page URLs remain usable directly and in new tabs. Normal primary
   // clicks reuse this document so browser zoom survives local-file navigation.
   document.documentElement.classList.add('js');
-  const phone = window.matchMedia('(max-width: 32em)');
-  const stacked = window.matchMedia('(max-width: 54.6875em)');
-  const shortViewport = window.matchMedia('(max-height: 42.1875em)');
   const designScale = () => (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const nav = document.querySelector('.navigation');
-  const visible = nav?.querySelector('.visible-links');
-  const overflow = nav?.querySelector('.nav-overflow');
+  const links = nav?.querySelector('.visible-links');
   const more = nav?.querySelector('.more-button');
-  const moreLabel = more?.querySelector('.more-label');
   const pageLinks = Array.from(nav?.querySelectorAll('a.nav-link') || []);
   const sidebar = document.querySelector('.sidebar');
   const toc = sidebar?.querySelector('details.page-toc');
@@ -104,6 +99,7 @@
       else link.removeAttribute('aria-current');
     }
     closeMenu();
+    if (nav) nav.dataset.current = nav.querySelector('[aria-current="page"]')?.textContent.trim() || '';
     requestLayout();
     return true;
   }
@@ -168,40 +164,24 @@
     }
   }
 
+  function menuOpen() {
+    return more?.getAttribute('aria-expanded') === 'true';
+  }
+
   function closeMenu(returnFocus = false) {
-    if (!overflow || !more) return;
-    overflow.hidden = true;
+    if (!menuOpen()) return;
     more.setAttribute('aria-expanded', 'false');
-    if (returnFocus && !more.hidden) more.focus();
+    if (returnFocus) more.focus({preventScroll: true});
   }
 
-  // Navigation changes parents only when crossing the phone breakpoint.
-  // No size measured from an element is written back to that element.
-  function layoutMainNav() {
-    if (!nav || !visible || !overflow || !more) return;
-    const current = pageLinks.find(link => link.getAttribute('aria-current') === 'page');
-    const destination = phone.matches ? overflow : visible;
-    const focused = document.activeElement;
-    if (pageLinks.some(link => link.parentElement !== destination)) {
-      closeMenu();
-      for (const link of pageLinks) destination.append(link);
-    }
-    more.hidden = !phone.matches;
-    if (moreLabel && moreLabel.textContent !== 'Menu') moreLabel.textContent = 'Menu';
-    more.setAttribute('aria-label', 'Navigation menu');
-    nav.dataset.current = current?.textContent.trim() || '';
-    if (phone.matches && pageLinks.includes(focused) && overflow.hidden) more.focus({preventScroll: true});
-    if (!phone.matches && focused === more) current?.focus({preventScroll: true});
-  }
-
-  // CSS constrains the sticky column. A resize never has to open the
-  // directory to measure it, nor reset the reader's scroll position.
-  function layoutToc() {
-    if (!sidebar || !toc) return;
-    const nextCompact = stacked.matches || shortViewport.matches;
+  // CSS owns the layout. Links stay in their original DOM order. Only
+  // change disclosure state when the space available to a control changes.
+  function syncControls() {
+    if (menuOpen() && getComputedStyle(more).display === 'none') closeMenu();
+    if (!toc) return;
+    const nextCompact = getComputedStyle(toc).getPropertyValue('--toc-mode').trim() === 'fold';
     if (compact === nextCompact) return;
     compact = nextCompact;
-    sidebar.classList.toggle('toc-compact', compact);
     const modeKey = renderedPage + (compact ? ':compact' : ':wide');
     toc.open = tocPreferences.get(modeKey) ?? !compact;
     toc.scrollTop = 0;
@@ -251,8 +231,7 @@
     if (layoutFrame) return;
     layoutFrame = requestAnimationFrame(() => {
       layoutFrame = 0;
-      layoutMainNav();
-      layoutToc();
+      syncControls();
       updateToc();
       updateBackTop();
     });
@@ -280,18 +259,16 @@
   });
 
   more?.addEventListener('click', () => {
-    overflow.hidden = !overflow.hidden;
-    more.setAttribute('aria-expanded', String(!overflow.hidden));
+    more.setAttribute('aria-expanded', String(!menuOpen()));
   });
   more?.addEventListener('keydown', event => {
     if (event.key !== 'ArrowDown') return;
     event.preventDefault();
-    overflow.hidden = false;
     more.setAttribute('aria-expanded', 'true');
-    overflow.querySelector('a')?.focus();
+    links?.querySelector('a')?.focus();
   });
   nav?.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && !overflow?.hidden) {
+    if (event.key === 'Escape' && menuOpen()) {
       event.preventDefault();
       closeMenu(true);
     }
@@ -352,15 +329,13 @@
     });
   }
   window.addEventListener('scroll', refreshReadingPosition, {passive: true});
-  window.addEventListener('resize', refreshReadingPosition, {passive: true});
+  window.addEventListener('resize', requestLayout, {passive: true});
   window.addEventListener('popstate', handleLocationChange);
   window.addEventListener('hashchange', () => {
     if (navigationEnabled && history.state?.[historyKey]?.url !== location.href) handleLocationChange();
     requestAnimationFrame(updateToc);
   });
   window.addEventListener('pagehide', () => { try { rememberPosition(true); } catch {} });
-  // Only page and mode changes need to reconfigure the controls.
-  for (const query of [phone, stacked, shortViewport]) query.addEventListener('change', requestLayout);
 
   // Preserve bookmarks made before the original single page was separated.
   const initialURL = new URL(location.href);
@@ -415,8 +390,8 @@
     location.replace(fallback.href);
     return;
   }
-  layoutMainNav();
-  layoutToc();
+  if (nav && !nav.dataset.current) nav.dataset.current = nav.querySelector('[aria-current="page"]')?.textContent.trim() || '';
+  syncControls();
   requestLayout();
   // Publications come from their current HTML rather than a copied bundle.
   // This also preserves the document/zoom when opening local file pages.

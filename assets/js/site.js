@@ -7,20 +7,18 @@
   // Ordinary page URLs remain usable directly and in new tabs. Normal primary
   // clicks reuse this document so browser zoom survives local-file navigation.
   document.documentElement.classList.add('js');
-  const designScale = (parseFloat(getComputedStyle(document.documentElement).fontSize) || 20) / 16;
-  const mobile = window.matchMedia('(max-width: 875px)');
-  const shortViewport = window.matchMedia('(max-height: 675px)');
+  const phone = window.matchMedia('(max-width: 32em)');
+  const stacked = window.matchMedia('(max-width: 54.6875em)');
+  const shortViewport = window.matchMedia('(max-height: 42.1875em)');
+  const designScale = () => (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16) / 16;
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
-  const header = document.querySelector('.site-header');
   const nav = document.querySelector('.navigation');
   const visible = nav?.querySelector('.visible-links');
   const overflow = nav?.querySelector('.nav-overflow');
   const more = nav?.querySelector('.more-button');
   const moreLabel = more?.querySelector('.more-label');
-  const indicator = nav?.querySelector('.nav-indicator');
   const pageLinks = Array.from(nav?.querySelectorAll('a.nav-link') || []);
   const sidebar = document.querySelector('.sidebar');
-  const profile = sidebar?.querySelector('.profile');
   const toc = sidebar?.querySelector('details.page-toc');
   const summary = toc?.querySelector('summary');
   const tocNav = toc?.querySelector('.toc-links');
@@ -112,8 +110,8 @@
 
   function restorePosition(point, useHash = false, focusMain = false) {
     const version = ++restoration;
-    // Let the responsive menu settle before measuring an anchor's offset.
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    // Apply the new page's scroll position before the next paint.
+    requestAnimationFrame(() => {
       if (version !== restoration) return;
       if (focusMain) main?.focus({preventScroll: true});
       let target = null;
@@ -125,7 +123,7 @@
       rememberPosition(true);
       updateToc();
       updateBackTop();
-    }));
+    });
   }
 
   function handleLocationChange() {
@@ -177,117 +175,56 @@
     if (returnFocus && !more.hidden) more.focus();
   }
 
-  function paintIndicator() {
-    if (!nav || !more) return;
-    const current = pageLinks.find(link => link.getAttribute('aria-current') === 'page');
-    const inOverflow = current?.parentElement === overflow;
-    more.classList.toggle('has-current', Boolean(inOverflow));
-    if (moreLabel) moreLabel.textContent = mobile.matches ? 'Menu' : 'More';
-    more.setAttribute('aria-label', (mobile.matches ? 'Navigation menu' : 'More pages') +
-      (inOverflow ? ': ' + current.textContent.trim() : ''));
-    if (!indicator) return;
-    const target = inOverflow ? more : current;
-    if (!target || target.hidden || !target.getClientRects().length) {
-      indicator.style.opacity = '0';
-      return;
-    }
-    const rect = target.getBoundingClientRect();
-    const base = nav.getBoundingClientRect();
-    indicator.style.width = rect.width + 'px';
-    indicator.style.height = rect.height + 'px';
-    indicator.style.transform = `translate(${rect.left - base.left}px, ${rect.top - base.top}px)`;
-    indicator.style.opacity = '1';
-  }
-
+  // Navigation changes parents only when crossing the phone breakpoint.
+  // No size measured from an element is written back to that element.
   function layoutMainNav() {
     if (!nav || !visible || !overflow || !more) return;
+    const current = pageLinks.find(link => link.getAttribute('aria-current') === 'page');
+    const destination = phone.matches ? overflow : visible;
     const focused = document.activeElement;
-    for (const link of pageLinks) if (link.parentElement !== visible) visible.append(link);
-    more.hidden = true;
-    if (mobile.matches) {
-      for (const link of pageLinks) overflow.append(link);
-      more.hidden = false;
-    } else if (visible.scrollWidth > nav.clientWidth) {
-      more.hidden = false;
-      const gap = parseFloat(getComputedStyle(nav).columnGap) || 8 * designScale;
-      while (visible.lastElementChild &&
-        visible.scrollWidth + more.offsetWidth + gap > nav.clientWidth) {
-        overflow.prepend(visible.lastElementChild);
-      }
+    if (pageLinks.some(link => link.parentElement !== destination)) {
+      closeMenu();
+      for (const link of pageLinks) destination.append(link);
     }
-    if (!overflow.children.length) closeMenu();
-    if (pageLinks.includes(focused) && focused.parentElement === overflow && overflow.hidden) {
-      more.focus({preventScroll: true});
-    }
-    paintIndicator();
+    more.hidden = !phone.matches;
+    if (moreLabel && moreLabel.textContent !== 'Menu') moreLabel.textContent = 'Menu';
+    more.setAttribute('aria-label', 'Navigation menu');
+    nav.dataset.current = current?.textContent.trim() || '';
+    if (phone.matches && pageLinks.includes(focused) && overflow.hidden) more.focus({preventScroll: true});
+    if (!phone.matches && focused === more) current?.focus({preventScroll: true});
   }
 
+  // CSS constrains the sticky column. A resize never has to open the
+  // directory to measure it, nor reset the reader's scroll position.
   function layoutToc() {
-    if (!sidebar || !profile || !toc || !summary || !tocNav) return;
-    // Measure the full list once, without the previous height limit or menu
-    // border. Programmatic measuring never changes the reader's preference.
-    toc.open = true;
-    sidebar.classList.remove('toc-compact');
-    // An uncapped measuring pass must not introduce a temporary scrollbar
-    // that changes the profile width and wraps its text onto extra lines.
-    sidebar.style.overflowY = 'hidden';
-    tocNav.style.maxHeight = 'none';
-    const navHeight = tocNav.getBoundingClientRect().height;
-    const naturalHeight = Math.max(navHeight, tocNav.scrollHeight);
-    const shellHeight = Math.max(summary.getBoundingClientRect().height,
-      toc.getBoundingClientRect().height - navHeight);
-    const computedSidebar = getComputedStyle(sidebar);
-    const stickyTop = parseFloat(computedSidebar.top) ||
-      ((header?.offsetHeight || 0) + 24 * designScale);
-    const gap = parseFloat(getComputedStyle(toc).marginTop) || 0;
-    const available = Math.max(0, window.innerHeight - stickyTop - 12 * designScale);
-    const profileHeight = profile.getBoundingClientRect().height;
-    const rowHeights = tocLinks.map(link => link.getBoundingClientRect().height).filter(height => height > 0);
-    const rowHeight = rowHeights.length ? Math.min(...rowHeights) : summary.getBoundingClientRect().height;
-    const minimumVisible = Math.min(naturalHeight, rowHeight * 2);
-    const spaceForList = available - profileHeight - gap - shellHeight;
-    // A long directory can remain expanded and scroll inside the space that
-    // is available. It need not fit every year on screen to be useful.
-    const nextCompact = mobile.matches || shortViewport.matches ||
-      spaceForList + 1 < minimumVisible;
-    sidebar.classList.toggle('toc-compact', nextCompact);
-    const finalShellHeight = Math.max(summary.getBoundingClientRect().height,
-      toc.getBoundingClientRect().height - tocNav.getBoundingClientRect().height);
-    const remaining = Math.max(0, available - profileHeight - gap - finalShellHeight);
-    const sidebarMustScroll = !mobile.matches && !shortViewport.matches &&
-      profileHeight + gap + finalShellHeight + minimumVisible > available;
-    const limit = sidebarMustScroll ? minimumVisible : remaining;
-    toc.style.setProperty('--toc-max-height', Math.max(0, Math.floor(limit)) + 'px');
-    tocNav.style.removeProperty('max-height');
-    toc.open = tocPreferences.has(renderedPage) ? tocPreferences.get(renderedPage) : !nextCompact;
+    if (!sidebar || !toc) return;
+    const nextCompact = stacked.matches || shortViewport.matches;
+    if (compact === nextCompact) return;
     compact = nextCompact;
-    // Match the outer column's limit to the same geometry used for the list.
-    // If the profile alone is too tall, scrolling still reaches the controls.
-    sidebar.style.maxHeight = !mobile.matches && !shortViewport.matches ? available + 'px' : '';
-    sidebar.style.overflowY = sidebarMustScroll ? 'auto' : '';
-    if (sidebarMustScroll && toc.open) {
-      const clipped = toc.getBoundingClientRect().bottom - sidebar.getBoundingClientRect().bottom;
-      if (clipped > 0) sidebar.scrollTop += clipped;
-    } else if (!sidebarMustScroll) sidebar.scrollTop = 0;
+    sidebar.classList.toggle('toc-compact', compact);
+    const modeKey = renderedPage + (compact ? ':compact' : ':wide');
+    toc.open = tocPreferences.get(modeKey) ?? !compact;
+    toc.scrollTop = 0;
+    if (tocNav) tocNav.scrollTop = 0;
   }
 
   function updateToc() {
     if (!tocLinks.length) return;
-    const firstTarget = tocTargets.find(Boolean);
-    const threshold = (parseFloat(firstTarget && getComputedStyle(firstTarget).scrollMarginTop) || 18 * designScale) + 8 * designScale;
+    const tolerance = 8 * designScale();
+    const threshold = target => (parseFloat(getComputedStyle(target).scrollMarginTop) || 0) + tolerance;
     let active = tocTargets.findIndex(Boolean);
     tocTargets.forEach((target, index) => {
-      if (target && target.getBoundingClientRect().top <= threshold) active = index;
+      if (target && target.getBoundingClientRect().top <= threshold(target)) active = index;
     });
     // At the document end an anchor can be visible without reaching the top
     // threshold. Honor that selected anchor when further scrolling is clamped.
     const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
-    if (location.hash && window.scrollY > 0 && window.scrollY >= maxScroll - 2) {
+    if (location.hash && window.scrollY >= maxScroll - 2) {
       let selected = '';
       try { selected = decodeURIComponent(location.hash.slice(1)); } catch {}
       const index = tocTargets.findIndex(target => target?.id === selected);
       const top = tocTargets[index]?.getBoundingClientRect().top;
-      if (top > threshold && top < window.innerHeight) active = index;
+      if (top !== undefined && top > threshold(tocTargets[index]) && top < window.innerHeight) active = index;
     }
     // A short page can display several targets simultaneously. Only the last
     // passed target is current; reaching the bottom does not skip ahead.
@@ -296,15 +233,16 @@
       if (tocLinks[index].classList.contains('toc-heading')) category = index;
     }
     tocLinks.forEach((link, index) => {
-      if (index === active) link.setAttribute('aria-current', 'location');
-      else link.removeAttribute('aria-current');
+      if (index === active) {
+        if (!link.hasAttribute('aria-current')) link.setAttribute('aria-current', 'location');
+      } else link.removeAttribute('aria-current');
       link.classList.toggle('has-active', index === category && active !== category);
     });
   }
 
   function updateBackTop() {
     if (!backTop) return;
-    const visible = window.scrollY > 200 * designScale;
+    const visible = window.scrollY > 200 * designScale();
     if (!visible && document.activeElement === backTop) main?.focus({preventScroll: true});
     backTop.hidden = !visible;
   }
@@ -313,7 +251,6 @@
     if (layoutFrame) return;
     layoutFrame = requestAnimationFrame(() => {
       layoutFrame = 0;
-      if (header) document.documentElement.style.setProperty('--header-height', header.offsetHeight + 'px');
       layoutMainNav();
       layoutToc();
       updateToc();
@@ -324,14 +261,13 @@
   function closeToc(returnFocus = false) {
     if (!compact || !toc?.open) return;
     toc.open = false;
-    tocPreferences.set(renderedPage, false);
-    if (returnFocus) summary?.focus();
+    tocPreferences.set(renderedPage + ':compact', false);
+    if (returnFocus) summary?.focus({preventScroll: true});
   }
 
   summary?.addEventListener('click', event => {
     if (!event.defaultPrevented) {
-      tocPreferences.set(renderedPage, !toc.open);
-      requestLayout();
+      tocPreferences.set(renderedPage + (compact ? ':compact' : ':wide'), !toc.open);
     }
   });
 
@@ -406,7 +342,7 @@
     if (!nav?.contains(event.target)) closeMenu();
     if (!toc?.contains(event.target)) closeToc();
   });
-  window.addEventListener('scroll', () => {
+  function refreshReadingPosition() {
     if (scrollFrame) return;
     scrollFrame = requestAnimationFrame(() => {
       scrollFrame = 0;
@@ -414,21 +350,17 @@
       updateToc();
       updateBackTop();
     });
-  }, {passive: true});
+  }
+  window.addEventListener('scroll', refreshReadingPosition, {passive: true});
+  window.addEventListener('resize', refreshReadingPosition, {passive: true});
   window.addEventListener('popstate', handleLocationChange);
   window.addEventListener('hashchange', () => {
     if (navigationEnabled && history.state?.[historyKey]?.url !== location.href) handleLocationChange();
     requestAnimationFrame(updateToc);
   });
   window.addEventListener('pagehide', () => { try { rememberPosition(true); } catch {} });
-  window.addEventListener('resize', requestLayout);
-  mobile.addEventListener('change', () => { closeMenu(); requestLayout(); });
-  shortViewport.addEventListener('change', requestLayout);
-  // Layout itself changes the observed geometry. Only external changes
-  // (viewport resize, loaded fonts/images, navigation) should schedule it.
-  profile?.querySelectorAll('img').forEach(img => {
-    if (!img.complete) img.addEventListener('load', requestLayout, {once: true});
-  });
+  // Only page and mode changes need to reconfigure the controls.
+  for (const query of [phone, stacked, shortViewport]) query.addEventListener('change', requestLayout);
 
   // Preserve bookmarks made before the original single page was separated.
   const initialURL = new URL(location.href);
@@ -483,8 +415,9 @@
     location.replace(fallback.href);
     return;
   }
+  layoutMainNav();
+  layoutToc();
   requestLayout();
-  document.fonts?.ready.then(requestLayout);
   // Publications come from their current HTML rather than a copied bundle.
   // This also preserves the document/zoom when opening local file pages.
   window.publicationsReady?.then(data => {
